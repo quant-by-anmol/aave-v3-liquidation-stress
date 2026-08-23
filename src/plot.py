@@ -52,7 +52,8 @@ def main():
     y5 = depeg_curve[int(round(0.05 / 0.0025))]
     ax2.annotate(f"−5% → {y5:.0f}%", xy=(5, y5), xytext=(1.2, y5 + 8), fontsize=9,
                  arrowprops=dict(arrowstyle="->", lw=1, color="#444"))
-    ax2.set_title("Collateral drifts vs ETH\n(ETH price held flat)", fontsize=10)
+    ax2.set_title("Collateral redemption rate drifts vs ETH\n"
+                  "(ETH flat; NOT a market depeg — see README)", fontsize=10)
     ax2.set_xlabel("collateral discount to ETH (%)")
 
     for ax in (ax1, ax2):

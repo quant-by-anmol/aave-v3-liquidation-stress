@@ -55,13 +55,14 @@ health factor does not move a basis point. Only the 24.8% cohort with ETH on one
 side and dollars on the other is genuinely exposed — and it runs a median health
 factor of 2.41, needing a **61% median drawdown** to liquidate.
 
-### The risk that an ETH stress test cannot see
+### The second risk — and why the obvious reading of it is wrong
 
 Those 435 ETH loops are immune to the ETH price, but they run *hot* — the large
-ones sit at health factors of 1.03–1.05. They are not betting on ETH going up.
-They are betting that their collateral holds its value **relative to** ETH.
+ones sit at health factors of 1.03–1.05, roughly 4% of headroom. They are not
+betting on ETH going up. They are betting that their collateral holds its value
+**relative to** ETH.
 
-Shock that ratio instead, holding ETH itself perfectly flat:
+Shock that ratio mechanically, holding ETH itself perfectly flat:
 
 | collateral vs ETH | positions | debt at risk | % of sampled debt |
 |---|---|---|---|
@@ -70,18 +71,43 @@ Shock that ratio instead, holding ETH itself perfectly flat:
 | −3% | 107 | $510.7M | 6.1% |
 | −5% | 165 | $3.33B | **39.9%** |
 
-A 5% drift between staked ETH and ETH does roughly **180× more damage than a 20%
-ETH crash**. For scale, stETH traded about 6% below ETH during June 2022.
+Read naively, that says a 5% drift does ~180× the damage of a 20% ETH crash, and
+that a stETH-style dislocation (stETH traded ~6% below ETH in June 2022) would
+take out a third of the book.
 
-The headline risk in this book isn't the price of ETH. It's the price of
-ETH-flavoured things *measured in* ETH.
+**That reading is wrong, and checking why was the most useful part of this
+project.** Aave does not price these assets from the market. `src/check_oracles.py`
+reads the feed behind every ETH-correlated reserve:
 
-**Caveat that matters:** Aave prices several LSTs with capped exchange-rate
-oracles rather than market feeds. Where that's true, a secondary-market discount
-would not register on-chain and would not trigger these liquidations. The right
-reading of the right-hand panel is *"this is the exposure sitting behind the
-oracle design"*, not a prediction. Verifying feed-by-feed which assets use market
-vs. exchange-rate pricing is the obvious next step and is not done here.
+```
+WETH     ETH / USD                            market feed
+wstETH   Capped wstETH / stETH(ETH) / USD     exchange rate
+weETH    Capped weETH / eETH(ETH) / USD       exchange rate
+rETH     Capped rETH / ETH / USD              exchange rate
+cbETH    Capped cbETH / ETH / USD             exchange rate
+osETH    Capped osETH / ETH / USD             exchange rate
+ETHx     Capped ethX / ETH / USD              exchange rate
+rsETH    Capped rsETH / ETH / USD             exchange rate
+ezETH    Capped ezETH / ezETH(ETH) / USD      exchange rate
+```
+
+Every LST is a **capped exchange-rate oracle**: price is the redemption rate read
+straight off the token contract, multiplied by ETH/USD. The secondary market
+price never enters the calculation. (The cap limits how fast the ratio may
+*grow*, guarding against a manipulated rate — it is not a floor.)
+
+So if weETH traded 5% below ETH on Curve tomorrow, this oracle would not register
+it and none of those liquidations would fire. That design is a direct lesson from
+June 2022.
+
+For the table above to describe reality, the actual **staking redemption rate**
+would have to fall — which requires mass validator slashing, not a market panic.
+The table is the exposure sitting *behind* the oracle, not a forecast.
+
+So the honest summary of that $3.60B is: ETH price risk cancelled by
+construction, market depeg risk cancelled by oracle design. What remains is
+failure of the staking token itself — a real risk, but a different and much
+smaller one than the table suggests.
 
 ## How it works
 
@@ -134,13 +160,30 @@ reported health factor: 10,628 agree within 2% and keep their per-asset
 thresholds; the 475 that don't fall back to the protocol's blended, eMode-aware
 threshold. Both paths reproduce the on-chain health factor exactly at `d = 0`.
 
+## Is any of this new?
+
+No, and it would be misleading to imply otherwise.
+
+E-Mode exists *precisely* so correlated pairs get high LTV, because the price
+risk cancels — the behaviour measured here is the intended design, documented by
+Aave. LST looping concentration is tracked continuously by Aave's risk providers
+(Chaos Labs, Gauntlet) in public reports, and there are Dune dashboards for it.
+The stETH depeg is among the most-analysed events in DeFi, and capped
+exchange-rate oracles are the industry's answer to it.
+
+This is a **replication, not a discovery**: a known structure measured
+independently from raw chain data, with a current number attached and the
+reasoning shown end to end. That was the point of building it.
+
 ## Assumptions and limits
 
 Worth reading before quoting any number here.
 
-- **Liquid staking tokens are assumed to move 1:1 with ETH.** This is the
-  assumption that makes the ETH loops look immune, which is precisely why the
-  depeg panel exists — to relax it.
+- **Liquid staking tokens are assumed to move 1:1 with ETH** in the price shock.
+  Given every LST here is priced off its redemption rate rather than the market
+  (see above), this is closer to how Aave actually behaves than a market-price
+  assumption would be — but it means the ETH-shock panel says nothing about
+  market dislocation, by construction.
 - **Static, single-shock model.** No cascades, no second-round price impact from
   liquidation selling, no liquidator capacity or gas constraints, no slippage.
   Real crashes are reflexive; this is a first-order estimate.
@@ -186,6 +229,14 @@ python src/stress_test.py --cache
 Re-run the analysis on the last scan without touching the network.
 
 ```bash
+python src/check_oracles.py
+```
+
+Print the price feed behind every ETH-correlated reserve, and whether it derives
+from a market or from the token's on-chain redemption rate. This is what
+determines whether the depeg table above means anything.
+
+```bash
 python src/plot.py && python tests/test_health_factor.py
 ```
 
@@ -201,6 +252,7 @@ src/health_factor.py         the maths — HF, closed-form drop-to-liquidation, 
 src/explore_single_user.py   step 1: one user, raw output
 src/scan.py                  scan N borrowers into a ranked dataframe
 src/stress_test.py           aggregate scenarios, cohorts, depeg sensitivity
+src/check_oracles.py         which feeds are market-priced vs exchange-rate priced
 src/plot.py                  the chart
 tests/test_health_factor.py  maths tests, including regressions for two real bugs
 ```

@@ -1,0 +1,18 @@
+# secrets
+.env
+*.key
+
+# python
+__pycache__/
+*.pyc
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# data / outputs (regenerable)
+data/*.csv
+data/*.json
+*.parquet
+
+# os
+.DS_Store

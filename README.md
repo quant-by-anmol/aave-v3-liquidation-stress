@@ -1,202 +1,132 @@
 # Aave V3 ETH Liquidation Stress Test
 
-How much Aave V3 debt would actually become liquidatable if ETH crashed?
+I tried to blow up Aave V3 with an ETH crash. It refused.
 
-This reads every borrower's position directly from Ethereum mainnet, computes each
-one's health factor and the exact ETH drop that would put it underwater, and
-aggregates the result across the protocol.
-
-No API key, no wallet, no subgraph. Just a public RPC endpoint.
+11,103 borrowers. $8.35B of debt. 85% of the protocol. Pulled straight off
+Ethereum mainnet with no API key, no wallet, no subgraph.
 
 ![shock curves](docs/shock_curves.png)
 
-## What I found
+## The number
 
-Measured at block **25,817,676** (2026-08-23 11:51 UTC, ETH = $2,428), across
-**11,103 borrowers holding $8.35B of debt — 85% of all debt in the market**:
-
-| ETH drawdown | positions liquidatable | debt at risk | % of sampled debt |
+| ETH falls | positions liquidated | debt at risk | share of book |
 |---|---|---|---|
-| −10% | 11 | $0.3M | 0.00% |
-| −20% | 69 | $18.2M | **0.22%** |
-| −30% | 189 | $140.0M | 1.68% |
-| −40% | 485 | $358.0M | 4.29% |
-| −50% | 1,180 | $1.25B | 14.99% |
+| 10% | 11 | $0.3M | 0.00% |
+| 20% | 69 | $18.2M | **0.22%** |
+| 30% | 189 | $140.0M | 1.68% |
+| 40% | 485 | $358.0M | 4.29% |
+| 50% | 1,180 | $1.25B | 14.99% |
 
-**A 20% ETH crash would make 0.22% of Aave V3 debt liquidatable.** Not 20%,
-not 5%. About one part in 450.
+A 20% ETH crash puts **0.22%** of the book underwater. Not 20%. Not 5%.
+One dollar in 450.
 
-That surprised me, so I went looking for why. The answer is that **73% of the
-debt ($6.10B) cannot be liquidated by an ETH drop of any size** — not at −50%,
-not at −99%. It isn't that these borrowers are cautious. It's that ETH price
-risk was never in their position to begin with.
+## Why so boring
 
-### Where the $8.35B actually sits
+$6.10B of that debt, 73% of it, survives an ETH drop of **any size**. Not 50%.
+Not 99%. Any.
 
-| cohort | positions | debt | share |
+ETH risk was never in those positions:
+
+| what they hold | positions | debt | share |
 |---|---|---|---|
-| ETH loop — ETH collateral **and** ETH debt | 435 | $3.60B | 43.1% |
-| No ETH on either side | 5,761 | $2.64B | 31.6% |
-| ETH-backed borrow — ETH collateral, non-ETH debt | 4,603 | $2.07B | 24.8% |
-| Short ETH — non-ETH collateral, ETH debt | 304 | $0.04B | 0.5% |
+| ETH collateral **and** ETH debt | 435 | $3.60B | 43.1% |
+| no ETH anywhere | 5,761 | $2.64B | 31.6% |
+| ETH collateral, dollar debt | 4,603 | $2.07B | 24.8% |
+| dollar collateral, ETH debt | 304 | $0.04B | 0.5% |
 
-The largest single cohort is leveraged staking: post weETH or wstETH, borrow
-WETH, repeat. The biggest such position is $884M of WETH debt against $969M of
-weETH.
-
-For those positions the ETH price **cancels out of the health factor entirely**:
+The big cluster is leveraged staking. Post weETH, borrow WETH, repeat. Both legs
+are priced in ETH, so the crash hits collateral and debt equally:
 
 ```
-HF(d) = A·(1−d) / C·(1−d) = A / C        ← d disappears
+HF(d) = A(1 - d) / C(1 - d) = A / C
 ```
 
-Both legs are denominated in ETH, so both move together. ETH can halve and their
-health factor does not move a basis point. Only the 24.8% cohort with ETH on one
-side and dollars on the other is genuinely exposed — and it runs a median health
-factor of 2.41, needing a **61% median drawdown** to liquidate.
+The shock cancels. ETH halves and the health factor does not twitch. Biggest one
+in the book: $884M of WETH borrowed against $969M of weETH.
 
-### The second risk — and why the obvious reading of it is wrong
+Only the 24.8% slice holding ETH against dollars is genuinely exposed, and it
+sits at median health 2.41. It needs a **61% drawdown** before anything happens.
 
-Those 435 ETH loops are immune to the ETH price, but they run *hot* — the large
-ones sit at health factors of 1.03–1.05, roughly 4% of headroom. They are not
-betting on ETH going up. They are betting that their collateral holds its value
-**relative to** ETH.
+## The twist
 
-Shock that ratio mechanically, holding ETH itself perfectly flat:
+Those staking loops run at 1.04 health. Four cents of headroom on the dollar.
+So shock their collateral against ETH instead, ETH itself frozen:
 
-| collateral vs ETH | positions | debt at risk | % of sampled debt |
+| collateral slips vs ETH | positions | debt at risk | share of book |
 |---|---|---|---|
-| −1% | 7 | $31.6M | 0.4% |
-| −2% | 31 | $164.5M | 2.0% |
-| −3% | 107 | $510.7M | 6.1% |
-| −5% | 165 | $3.33B | **39.9%** |
+| 1% | 7 | $31.6M | 0.4% |
+| 2% | 31 | $164.5M | 2.0% |
+| 3% | 107 | $510.7M | 6.1% |
+| 5% | 165 | $3.33B | **39.9%** |
 
-Read naively, that says a 5% drift does ~180× the damage of a 20% ETH crash, and
-that a stETH-style dislocation (stETH traded ~6% below ETH in June 2022) would
-take out a third of the book.
-
-**That reading is wrong, and checking why was the most useful part of this
-project.** Aave does not price these assets from the market. `src/check_oracles.py`
-reads the feed behind every ETH-correlated reserve:
+Looks like a 5% wobble vaporises 40% of the book. It does not. Run
+`python src/check_oracles.py`:
 
 ```
-WETH     ETH / USD                            market feed
-wstETH   Capped wstETH / stETH(ETH) / USD     exchange rate
-weETH    Capped weETH / eETH(ETH) / USD       exchange rate
-rETH     Capped rETH / ETH / USD              exchange rate
-cbETH    Capped cbETH / ETH / USD             exchange rate
-osETH    Capped osETH / ETH / USD             exchange rate
-ETHx     Capped ethX / ETH / USD              exchange rate
-rsETH    Capped rsETH / ETH / USD             exchange rate
-ezETH    Capped ezETH / ezETH(ETH) / USD      exchange rate
+WETH     ETH / USD                          market price
+wstETH   Capped wstETH / stETH(ETH) / USD   redemption rate
+weETH    Capped weETH / eETH(ETH) / USD     redemption rate
+rETH     Capped rETH / ETH / USD            redemption rate
+cbETH    Capped cbETH / ETH / USD           redemption rate
+osETH    Capped osETH / ETH / USD           redemption rate
+ETHx     Capped ethX / ETH / USD            redemption rate
+rsETH    Capped rsETH / ETH / USD           redemption rate
+ezETH    Capped ezETH / ezETH(ETH) / USD    redemption rate
 ```
 
-Every LST is a **capped exchange-rate oracle**: price is the redemption rate read
-straight off the token contract, multiplied by ETH/USD. The secondary market
-price never enters the calculation. (The cap limits how fast the ratio may
-*grow*, guarding against a manipulated rate — it is not a floor.)
+All eight staking tokens are priced off the redemption rate read from the token
+contract, times ETH/USD. **The market price never enters.** weETH could trade 5%
+under ETH on Curve tomorrow and this oracle would shrug.
 
-So if weETH traded 5% below ETH on Curve tomorrow, this oracle would not register
-it and none of those liquidations would fire. That design is a direct lesson from
-June 2022.
+For that table to be real the actual staking rate has to fall. That means mass
+validator slashing, not a bad Tuesday.
 
-For the table above to describe reality, the actual **staking redemption rate**
-would have to fall — which requires mass validator slashing, not a market panic.
-The table is the exposure sitting *behind* the oracle, not a forecast.
+So: ETH risk cancelled by construction, market depeg cancelled by oracle design.
+What is left is the staking token itself breaking, which is a smaller and very
+different thing.
 
-So the honest summary of that $3.60B is: ETH price risk cancelled by
-construction, market depeg risk cancelled by oracle design. What remains is
-failure of the staking token itself — a real risk, but a different and much
-smaller one than the table suggests.
+## Is this new? No
+
+eMode exists *so that* correlated pairs cancel out. That is the design, not a
+discovery. Chaos Labs and Gauntlet track this book publicly for Aave. The 2022
+stETH depeg is one of the most chewed over events in DeFi, and capped rate
+oracles are the answer the industry already built.
+
+This is a replication. The point was measuring it myself instead of reading it.
 
 ## How it works
 
-**Health factor.** Aave liquidates a position when
+Aave liquidates when health factor drops below 1:
 
 ```
-HF = Σ(collateral_i × price_i × liquidationThreshold_i) / Σ(debt_j × price_j)
+HF = sum(collateral * price * liquidationThreshold) / sum(debt * price)
 ```
 
-falls below 1.
-
-**The shock.** Multiply every ETH-correlated price by `(1−d)` and hold everything
-else flat. Debt is shocked too, not just collateral — someone who *borrowed* WETH
-sees their debt shrink when ETH falls, and ignoring that would overstate risk.
-
-Splitting each position into four scalars makes HF linear in the shock:
+Split each position into four numbers and the shock goes linear, so the killing
+blow solves in one line instead of a search loop:
 
 ```
-A = ETH collateral, threshold-weighted      C = ETH-denominated debt
-B = non-ETH collateral, threshold-weighted  D = non-ETH debt
+A = ETH collateral, threshold weighted    C = ETH debt
+B = other collateral, threshold weighted  D = other debt
 
-HF(d) = (A(1−d) + B) / (C(1−d) + D)
+HF(d) = (A(1 - d) + B) / (C(1 - d) + D)      d* = 1 - (D - B) / (A - C)
 ```
 
-Setting `HF(d) = 1` and solving gives the drop-to-liquidation in closed form, so
-there's no search loop:
+Sign of `A - C` is the whole story. Only positions whose ETH collateral outweighs
+their ETH debt get fragile as ETH falls. Borrowed ETH against stablecoins? A
+crash *helps* you.
 
-```
-d* = 1 − (D − B) / (A − C)
-```
+**Speed.** 67 reserves means 67 calls per borrower if you brute force it. Each
+user's `getUserConfiguration` bitmap says which reserves they actually touch, two
+bits each, so it drops to about 4. Batched through Multicall3, pinned to one block.
 
-The sign of `A − C` carries the intuition. Only a position whose ETH collateral
-outweighs its ETH debt gets more fragile as ETH falls. If `A ≤ C`, no drop
-liquidates it — someone who borrowed ETH against stablecoins is *helped* by a
-crash.
+**eMode.** `syrupUSDT` has a base liquidation threshold of 10bps and only becomes
+real collateral at 92% inside its eMode category. Trust the base config and you
+understate that borrower by 1000x. So every position is reconciled against Aave's
+own reported health factor. 10,628 agree. The 475 that do not fall back to Aave's
+blended number.
 
-**Getting the data efficiently.** The market has 67 reserves, so checking every
-asset for every user would be 67 calls per borrower. Instead each user's
-`getUserConfiguration` bitmap says which reserves they actually touch (2 bits
-per reserve: borrowing, collateral), cutting it to ~4 calls each. Everything is
-batched through Multicall3 and pinned to a single block, so the whole scan is
-one consistent snapshot.
-
-**eMode.** Aave's efficiency mode gives correlated assets higher liquidation
-thresholds than their base config. `syrupUSDT`, for example, carries a base
-threshold of 10bps and only becomes real collateral (92%) inside its eMode
-category — trusting the base config understates that position's health factor by
-roughly 1000×. So every position is reconciled against the protocol's own
-reported health factor: 10,628 agree within 2% and keep their per-asset
-thresholds; the 475 that don't fall back to the protocol's blended, eMode-aware
-threshold. Both paths reproduce the on-chain health factor exactly at `d = 0`.
-
-## Is any of this new?
-
-No, and it would be misleading to imply otherwise.
-
-E-Mode exists *precisely* so correlated pairs get high LTV, because the price
-risk cancels — the behaviour measured here is the intended design, documented by
-Aave. LST looping concentration is tracked continuously by Aave's risk providers
-(Chaos Labs, Gauntlet) in public reports, and there are Dune dashboards for it.
-The stETH depeg is among the most-analysed events in DeFi, and capped
-exchange-rate oracles are the industry's answer to it.
-
-This is a **replication, not a discovery**: a known structure measured
-independently from raw chain data, with a current number attached and the
-reasoning shown end to end. That was the point of building it.
-
-## Assumptions and limits
-
-Worth reading before quoting any number here.
-
-- **Liquid staking tokens are assumed to move 1:1 with ETH** in the price shock.
-  Given every LST here is priced off its redemption rate rather than the market
-  (see above), this is closer to how Aave actually behaves than a market-price
-  assumption would be — but it means the ETH-shock panel says nothing about
-  market dislocation, by construction.
-- **Static, single-shock model.** No cascades, no second-round price impact from
-  liquidation selling, no liquidator capacity or gas constraints, no slippage.
-  Real crashes are reflexive; this is a first-order estimate.
-- **Sample, not census.** Borrowers were found from ~1.5M blocks (~6 months) of
-  `Borrow` events. Someone who borrowed earlier and never touched the position
-  since is invisible here. That's why coverage is 85% of protocol debt rather
-  than 100%. One 10k-block range failed on the public RPC and was skipped.
-- **Point-in-time.** Everything is one block. Re-running gives different numbers.
-- **Ethereum mainnet only** — not Arbitrum, Base, or any other Aave market.
-- **Stablecoins are assumed to hold their peg.**
-- Not investment advice; a personal side project, not a research product.
-
-## Running it
+## Run it
 
 ```bash
 pip install -r requirements.txt
@@ -205,73 +135,62 @@ pip install -r requirements.txt
 ```bash
 python src/explore_single_user.py
 ```
-
-Start here. Pulls one real borrower and prints the raw position — the fastest way
-to see the data's shape before trusting any of the maths.
-
-```bash
-python src/scan.py --users 100
-```
-
-Scan 100 recent borrowers, ranked most-fragile first.
+One borrower, raw output. Start here, see the shape before trusting maths.
 
 ```bash
 python src/stress_test.py --users 0 --blocks 1500000
 ```
-
-The full run that produced the numbers above: every borrower in ~6 months of
-history. Takes roughly 10 minutes on a free public RPC.
-
-```bash
-python src/stress_test.py --cache
-```
-
-Re-run the analysis on the last scan without touching the network.
+The full run behind every number above. About 10 minutes on a free public RPC.
+Add `--cache` to redo the analysis with no network.
 
 ```bash
 python src/check_oracles.py
 ```
-
-Print the price feed behind every ETH-correlated reserve, and whether it derives
-from a market or from the token's on-chain redemption rate. This is what
-determines whether the depeg table above means anything.
+Which feeds are market priced and which are not. Decides whether the depeg table
+means anything.
 
 ```bash
-python src/plot.py && python tests/test_health_factor.py
+python tests/test_health_factor.py
 ```
 
-Regenerate the chart, and run the maths tests.
+Set `AAVE_RPC_URL` for your own endpoint. Defaults to public ones.
 
-Set `AAVE_RPC_URL` to use your own endpoint; it defaults to public ones.
+## What might be wrong
+
+* **Static single shock.** No cascades, no slippage, no liquidator capacity, no
+  gas. Real crashes are reflexive. This is first order only.
+* **Sample, not census.** Borrowers came from 1.5M blocks of Borrow events.
+  Someone who borrowed in 2023 and never touched it since is invisible. That is
+  why coverage is 85% and not 100%.
+* **One block in time.** Rerun tomorrow, get different numbers.
+* **Ethereum only.** No Arbitrum, no Base.
+* **Stablecoins assumed pegged.**
+* Not investment advice. Personal side project.
+
+## Two bugs I wrote and caught
+
+Both produced believable output, which is the dangerous kind.
+
+**Sign error.** I solved for the crossing point without checking the sign of
+`A - C`, so positions that get *safer* in a crash read as already dead. Caught it
+when the output insisted a borrower at 1.13 health was underwater.
+
+**eMode threshold.** One borrower computed to 0.001 health against Aave's
+reported 1.08. Exactly 1000x off. That was syrupUSDT, above.
+
+Both have regression tests now.
 
 ## Layout
 
 ```
-src/aave.py                  on-chain data layer — address resolution, Multicall3 batching
-src/health_factor.py         the maths — HF, closed-form drop-to-liquidation, eMode reconciliation
-src/explore_single_user.py   step 1: one user, raw output
-src/scan.py                  scan N borrowers into a ranked dataframe
-src/stress_test.py           aggregate scenarios, cohorts, depeg sensitivity
-src/check_oracles.py         which feeds are market-priced vs exchange-rate priced
+src/aave.py                  chain layer, address resolution, Multicall3 batching
+src/health_factor.py         the maths, closed form, eMode reconciliation
+src/explore_single_user.py   one borrower, raw
+src/scan.py                  N borrowers into a ranked dataframe
+src/stress_test.py           scenarios, cohorts, depeg
+src/check_oracles.py         market priced or not
 src/plot.py                  the chart
-tests/test_health_factor.py  maths tests, including regressions for two real bugs
+tests/                       maths tests including both bugs above
 ```
 
 `data/` is generated and gitignored.
-
-## Two bugs worth mentioning
-
-Both produced plausible-looking output, which is the dangerous kind.
-
-**The sign error.** Positions with ETH debt and no ETH collateral were reported
-as *already liquidatable* when they were perfectly healthy. The crossing-point
-formula was solved without checking the sign of `A − C`, so a position that gets
-*safer* as ETH falls was read as one that had already failed. Caught because the
-output claimed a position with HF 1.13 was underwater.
-
-**The eMode threshold.** One user showed a health factor of 0.001 against the
-protocol's reported 1.08 — exactly 1000× off. That was `syrupUSDT`'s 10bps base
-threshold, described above. Caught by reconciling every computed health factor
-against the protocol's own.
-
-Both now have regression tests.

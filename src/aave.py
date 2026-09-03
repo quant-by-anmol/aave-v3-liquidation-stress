@@ -33,12 +33,39 @@ RPC_URLS = [
 POOL_ADDRESSES_PROVIDER = Web3.to_checksum_address("0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e")
 MULTICALL3 = Web3.to_checksum_address("0xcA11bde05977b3631167028862bE2a173976CA11")
 
-# Assets whose price we treat as moving 1:1 with ETH (liquid staking / restaking
-# tokens are ETH-denominated by construction). Documented assumption, not a fact.
-ETH_CORRELATED = {
-    "WETH", "ETH", "wstETH", "stETH", "cbETH", "rETH", "weETH",
-    "osETH", "ETHx", "rsETH", "ezETH", "sETH", "awstETH",
+# Asset classification.
+#
+# The ETH and BTC families are read from the *oracle description* rather than a
+# hand-kept symbol list. A symbol list silently rots: tETH was listed, was ETH
+# collateral, and was being counted as non-ETH purely because nobody added the
+# string. The oracle knows what it is pricing, so ask it.
+#
+# Two things the description cannot do, so symbols still handle them:
+#   - LDO and GHO return an empty description
+#   - PT-USDG-28MAY2026 is a PT token whose description never says "PT"
+STABLE_SYMBOLS = {
+    "USDC", "USDT", "DAI", "USDS", "LUSD", "FRAX", "GHO", "sDAI", "crvUSD",
+    "PYUSD", "USDe", "sUSDe", "eUSDe", "USDtb", "RLUSD", "mUSD", "syrupUSDT",
+    "USDG", "EURC",
 }
+
+# EURC is pegged, but to euros, so it carries FX risk against a book measured in
+# dollars. Grouped with the stablecoins and called out separately in the report.
+FX_STABLE_SYMBOLS = {"EURC"}
+
+
+def asset_class(symbol: str, description: str) -> str:
+    """One of ETH, BTC, STABLE, PT, OTHER."""
+    if symbol.upper().startswith("PT-"):
+        return "PT"                      # symbol wins: one PT feed omits "PT"
+    d = (description or "").upper().replace(" ", "")
+    if "(ETH)" in d or "/ETH/" in d or d.startswith("ETH/"):
+        return "ETH"
+    if "/BTC/" in d or d.startswith("BTC/"):
+        return "BTC"
+    if symbol in STABLE_SYMBOLS:
+        return "STABLE"                  # covers GHO, whose description is empty
+    return "OTHER"
 
 ABI_ADDRESSES_PROVIDER = [
     {"inputs": [], "name": n, "outputs": [{"type": "address"}],
@@ -161,6 +188,7 @@ def get_reserves(w3: Web3, c: dict, block: int) -> list[dict]:
     cfg_res = multicall(w3, c, cfg_calls, block)
     prices = retry(lambda: c["oracle"].functions.getAssetsPrices(addrs).call(
         block_identifier=block))
+    descriptions = oracle_descriptions(w3, c, addrs, block)
 
     reserves = []
     for idx, (addr, (ok, data), px) in enumerate(zip(addrs, cfg_res, prices)):
@@ -168,11 +196,14 @@ def get_reserves(w3: Web3, c: dict, block: int) -> list[dict]:
             continue
         d = abi_decode(["uint256"] * 5 + ["bool"] * 5, data)
         sym = symbols.get(addr, addr[:8])
+        desc = descriptions.get(addr, "")
+        cls = asset_class(sym, desc)
         reserves.append({
             "index": idx, "address": addr, "symbol": sym,
             "decimals": d[0], "ltv_bps": d[1], "liq_threshold_bps": d[2],
             "liq_bonus_bps": d[3], "price_usd": px / PRICE_UNIT,
-            "is_eth": sym in ETH_CORRELATED,
+            "oracle_description": desc, "asset_class": cls,
+            "is_eth": cls == "ETH",
         })
     return reserves
 
@@ -210,6 +241,7 @@ def fetch_accounts(w3: Web3, c: dict, users: list[str], block: int) -> dict[str,
             "collateral_usd": acct[0] / PRICE_UNIT,
             "debt_usd": acct[1] / PRICE_UNIT,
             "liq_threshold_bps": acct[3],
+            "max_ltv_bps": acct[4],      # eMode aware, unlike per reserve config
             "hf_protocol": acct[5] / RAY_HF if acct[5] < 2 ** 255 else float("inf"),
             "config_bitmap": abi_decode(["uint256"], cf)[0],
             "emode": abi_decode(["uint8"], em)[0] if ok_e else 0,
@@ -246,7 +278,9 @@ def fetch_positions(w3: Web3, c: dict, accounts: dict[str, dict],
             continue
         positions[u].append({
             "symbol": r["symbol"], "is_eth": r["is_eth"], "price_usd": r["price_usd"],
+            "asset_class": r["asset_class"],
             "liq_threshold": r["liq_threshold_bps"] / BPS,
+            "ltv": r["ltv_bps"] / BPS,
             "collateral_usd": supplied * r["price_usd"] if d[8] else 0.0,
             "debt_usd": debt * r["price_usd"],
         })
@@ -307,3 +341,29 @@ def recent_borrowers(w3: Web3, c: dict, block: int, want: int | None = None,
               f"{len(users):>7,} unique borrowers", flush=True)
         end = start - 1
     return users[:want] if want is not None else users
+
+
+SEL_SOURCE_OF_ASSET = selector("getSourceOfAsset(address)")
+SEL_DESCRIPTION = selector("description()")
+
+
+def oracle_descriptions(w3: Web3, c: dict, addrs: list[str], block: int) -> dict[str, str]:
+    """asset address -> its price feed's description string ('' if the feed has none)."""
+    src_calls = [(c["oracle_addr"], SEL_SOURCE_OF_ASSET + abi_encode(["address"], [a]))
+                 for a in addrs]
+    sources = []
+    for ok, data in multicall(w3, c, src_calls, block):
+        try:
+            sources.append(Web3.to_checksum_address(abi_decode(["address"], data)[0])
+                           if ok else None)
+        except Exception:  # noqa: BLE001
+            sources.append(None)
+
+    desc_calls = [(s or c["oracle_addr"], SEL_DESCRIPTION) for s in sources]
+    out = {}
+    for addr, (ok, data) in zip(addrs, multicall(w3, c, desc_calls, block)):
+        try:
+            out[addr] = abi_decode(["string"], data)[0] if ok else ""
+        except Exception:  # noqa: BLE001
+            out[addr] = ""      # LDO and GHO land here
+    return out

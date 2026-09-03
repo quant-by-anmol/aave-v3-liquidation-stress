@@ -85,6 +85,54 @@ So: ETH risk cancelled by construction, market depeg cancelled by oracle design.
 What is left is the staking token itself breaking, which is a smaller and very
 different thing.
 
+## Who actually borrows here
+
+The crash test says almost nobody gets liquidated. It does not say why, so the
+same 11,103 borrowers get split by what they put in against what they took out.
+
+| bucket | what it is | positions | debt | share | LTV vs ceiling | median health |
+|---|---|---|---|---|---|---|
+| A | stable debt vs ETH or BTC collateral | 8,194 | $3.52B | 42.2% | 39% of 77% | 1.78 |
+| B | ETH debt vs ETH collateral | 433 | $3.60B | 43.1% | 91% of 73% | 1.04 |
+| C | stable debt vs stable or PT collateral | 861 | $1.03B | 12.3% | 86% of 90% | 1.03 |
+| D | mixed, everything else | 1,615 | $0.20B | 2.4% | 37% of 73% | 1.79 |
+
+Two groups, both safe, for opposite reasons.
+
+**B is the leveraged staking cluster from above.** Levered to 91% of what it is
+allowed to borrow, and safe anyway, because the ETH price cancels out of the
+health factor. Contributes $0 to the 20% crash.
+
+**A is the classic borrow, ETH or BTC pledged for dollars.** Genuinely exposed
+to an ETH crash, and safe anyway, because it barely uses its room. Allowed to
+borrow 77%, actually borrows 39%. It supplies essentially all $18M that does
+liquidate at −20%.
+
+So the crash test has one number and two different reasons behind it, split
+almost exactly down the middle by dollars. By headcount it is not close: A is
+74% of every borrower here, B is 4%. Whether this book looks conservative or
+levered depends entirely on whether you are counting wallets or dollars, and
+both answers are correct at once.
+
+**Bucket C is the one the ETH test cannot see at all.** Stablecoin and yield
+loops, no ETH on either side, sitting at a debt weighted health factor of 1.00
+to 1.03. Immune to the crash, and closer to the edge than anything in the
+crash table.
+
+**Concentration is severe.** The top 10 positions are 41.5% of the $8.35B, the
+top 20 are 55.1%. The single largest is the $884M weETH-into-WETH loop from
+above. A median health factor is close to decorative when 20 wallets are more
+than half the book.
+
+**$1.06B, 131 positions, is sitting at or past what it is allowed to borrow.**
+Solvent, not in danger, just capped. $0.75B of that, 54 positions, is capped
+at exactly zero because governance froze new borrowing against that collateral
+while leaving it usable. Not a risk finding, a live signal about how those
+assets are being managed.
+
+Run `python src/split.py` for the full table, the concentration list, and the
+five checks that have to pass before it prints anything.
+
 ## Is this new? No
 
 eMode exists *so that* correlated pairs cancel out. That is the design, not a
@@ -150,6 +198,14 @@ Which feeds are market priced and which are not. Decides whether the depeg table
 means anything.
 
 ```bash
+python src/fetch_legs.py && python src/split.py
+```
+The bucket split above. `fetch_legs.py` pulls the individual collateral and debt
+legs for the borrowers already in `data/positions.csv`, pinned to the same block
+so it describes the same book. `split.py` groups them, checks itself five ways,
+and only then prints the table.
+
+```bash
 python tests/test_health_factor.py
 ```
 
@@ -165,6 +221,9 @@ Set `AAVE_RPC_URL` for your own endpoint. Defaults to public ones.
 * **One block in time.** Rerun tomorrow, get different numbers.
 * **Ethereum only.** No Arbitrum, no Base.
 * **Stablecoins assumed pegged.**
+* **The bucket split needs archive state.** `fetch_legs.py` re-reads the same
+  block the crash test used, and most free public RPCs will not serve state
+  that old. Point `AAVE_RPC_URL` at an archive endpoint to run it.
 * Not investment advice. Personal side project.
 
 ## Two bugs I wrote and caught
@@ -189,6 +248,8 @@ src/explore_single_user.py   one borrower, raw
 src/scan.py                  N borrowers into a ranked dataframe
 src/stress_test.py           scenarios, cohorts, depeg
 src/check_oracles.py         market priced or not
+src/fetch_legs.py            per asset legs at the published block
+src/split.py                 who borrows what against what, concentration
 src/plot.py                  the chart
 tests/                       maths tests including both bugs above
 ```
